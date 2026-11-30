@@ -6,13 +6,100 @@
 use std::env;
 use std::fs;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use jero_core::ipc::shm::DEFAULT_LIMIT_MEMLOCK_BYTES;
 use jero_kv_cache::holder::KvHolder;
 use jero_kv_cache::server::{KvServer, SocketFileGuard, default_socket_path};
+use mu_ci_isolation::{DaemonSandboxSpec, MAX_K3_MEMLOCK_KB, apply_daemon_self_sandbox};
+
+const ENV_ENFORCE_LANDLOCK: &str = "JERO_KV_CACHE_ENFORCE_LANDLOCK";
+
+fn resolve_enforce_landlock() -> bool {
+    match env::var(ENV_ENFORCE_LANDLOCK) {
+        Ok(val) => !matches!(
+            val.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "no" | "off"
+        ),
+        Err(_) => cfg!(target_os = "linux"),
+    }
+}
+
+fn bounded_memlock_limit_kb(ceiling_kb: u64) -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        let mut rlim = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `getrlimit` writes to a valid stack-allocated `libc::rlimit`.
+        let rc = unsafe { libc::getrlimit(libc::RLIMIT_MEMLOCK, &raw mut rlim) };
+        if rc == 0 && rlim.rlim_max != libc::RLIM_INFINITY {
+            let hard_kb = rlim.rlim_max / 1024;
+            if hard_kb > 0 {
+                return ceiling_kb.min(hard_kb);
+            }
+        }
+    }
+    ceiling_kb
+}
+
+fn resolve_absolute_path(path: &Path) -> Option<PathBuf> {
+    if path.is_absolute() {
+        Some(path.to_path_buf())
+    } else {
+        env::current_dir().ok().map(|cwd| cwd.join(path))
+    }
+}
+
+fn build_daemon_sandbox_spec(config: &KvConfig) -> DaemonSandboxSpec {
+    let read_paths = vec![
+        PathBuf::from("/proc/meminfo"),
+        PathBuf::from("/proc/self"),
+        PathBuf::from("/usr"),
+        PathBuf::from("/lib"),
+        PathBuf::from("/lib64"),
+        PathBuf::from("/dev/null"),
+        PathBuf::from("/dev/urandom"),
+    ];
+
+    let mut write_paths = vec![
+        PathBuf::from("/run/jero-runner"),
+        PathBuf::from("/run/k3"),
+        PathBuf::from("/tmp"),
+    ];
+    let tmp = env::temp_dir();
+    if tmp.is_absolute() && !write_paths.iter().any(|p| p == &tmp) {
+        write_paths.push(tmp);
+    }
+    if let Some(abs_sock) = resolve_absolute_path(&config.socket_path)
+        && let Some(parent) = abs_sock.parent()
+        && !parent.as_os_str().is_empty()
+        && !write_paths.iter().any(|p| p == parent)
+    {
+        write_paths.push(parent.to_path_buf());
+    }
+
+    let requested_kb = (config.max_memory_bytes / 1024).clamp(1, MAX_K3_MEMLOCK_KB);
+
+    DaemonSandboxSpec {
+        service_name: "jero-kv-cache".to_owned(),
+        memlock_limit_kb: bounded_memlock_limit_kb(requested_kb),
+        enforce_landlock: resolve_enforce_landlock(),
+        set_no_new_privs: true,
+        require_selinux: false,
+        require_apparmor: false,
+        read_paths,
+        write_paths,
+        exec_paths: Vec::new(),
+        bind_tcp_ports: Vec::new(),
+        connect_tcp_ports: Vec::new(),
+        scope_abstract_unix: false,
+        scope_signal: false,
+    }
+}
 
 /// Command line configuration for `jero-kv-cache`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,6 +329,23 @@ async fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+
+    // Apply startup Landlock self-sandbox & bounded RLIMIT_MEMLOCK after binding UDS socket
+    let sandbox_spec = build_daemon_sandbox_spec(&config);
+    match apply_daemon_self_sandbox(&sandbox_spec) {
+        Ok(report) => {
+            if config.verbose {
+                eprintln!(
+                    "[jero-kv-cache] self-sandbox active: memlock_bytes={}, no_new_privs={}, landlock={:?}",
+                    report.memlock_bytes, report.no_new_privs, report.landlock
+                );
+            }
+        }
+        Err(e) => {
+            eprintln!("[error] failed to apply startup self-sandbox: {e}");
+            return ExitCode::from(1);
+        }
+    }
 
     let shutdown_handle = server.shutdown_handle();
     let server_task_server = Arc::clone(&server);

@@ -33,6 +33,7 @@ arrow-buffer = "59.3.1"
 fory = "1.7.7"
 fory-derive = "1.7.7"
 libc = "0.2"
+mu-ci-isolation = { git = "https://github.com/LMA1980/mu-ci-isolation.git", rev = "198a89b8583163f38868a6081499355ee86708cd" }
 sendfd = "0.4.5"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
