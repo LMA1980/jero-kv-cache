@@ -35,9 +35,9 @@ fn bounded_memlock_limit_kb(ceiling_kb: u64) -> u64 {
             rlim_max: 0,
         };
         // SAFETY: `getrlimit` writes to a valid stack-allocated `libc::rlimit`.
-        let rc = unsafe { libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut rlim) };
+        let rc = unsafe { libc::getrlimit(libc::RLIMIT_MEMLOCK, &raw mut rlim) };
         if rc == 0 && rlim.rlim_max != libc::RLIM_INFINITY {
-            let hard_kb = u64::from(rlim.rlim_max) / 1024;
+            let hard_kb = rlim.rlim_max / 1024;
             if hard_kb > 0 {
                 return ceiling_kb.min(hard_kb);
             }
