@@ -24,7 +24,13 @@ static TEST_COUNTER: AtomicU64 = AtomicU64::new(100);
 
 fn unique_test_socket_path() -> PathBuf {
     let id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("jero_kv_adv_{}_{}.sock", std::process::id(), id))
+    let pid = std::process::id();
+    let candidate = std::env::temp_dir().join(format!("jero_kv_adv_{pid}_{id}.sock"));
+    if candidate.as_os_str().len() < 100 {
+        candidate
+    } else {
+        PathBuf::from(format!("/tmp/jkva_{pid}_{id}.sock"))
+    }
 }
 
 struct TestDaemon {
