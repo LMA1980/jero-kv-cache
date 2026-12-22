@@ -20,7 +20,13 @@ static TEST_COUNTER: AtomicU64 = AtomicU64::new(1);
 /// Helper to generate a unique temporary socket path within OS limits (104 chars on macOS).
 fn generate_test_socket_path() -> PathBuf {
     let id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("jero_kv_test_{}_{}.sock", std::process::id(), id))
+    let pid = std::process::id();
+    let candidate = std::env::temp_dir().join(format!("jero_kv_test_{pid}_{id}.sock"));
+    if candidate.as_os_str().len() < 100 {
+        candidate
+    } else {
+        PathBuf::from(format!("/tmp/jkv_{pid}_{id}.sock"))
+    }
 }
 
 fn default_test_alloc_request(

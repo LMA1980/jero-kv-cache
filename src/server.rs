@@ -807,12 +807,24 @@ mod tests {
         let _ = server_thread.join();
     }
 
+    fn short_test_sock_dir_and_path(tag: &str) -> (PathBuf, PathBuf) {
+        let pid = std::process::id();
+        let tmp_dir = std::env::temp_dir().join(format!("jero_kv_{tag}_{pid}"));
+        let sock_path = tmp_dir.join("jero-kv-cache.sock");
+        if sock_path.as_os_str().len() < 100 {
+            (tmp_dir, sock_path)
+        } else {
+            let short_dir = PathBuf::from(format!("/tmp/jkv_{tag}_{pid}"));
+            let short_sock = short_dir.join("kv.sock");
+            (short_dir, short_sock)
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[cfg_attr(miri, ignore)]
     async fn test_stale_socket_cleanup_and_graceful_shutdown() {
-        let tmp_dir = std::env::temp_dir().join(format!("jero_kv_srv_{}", std::process::id()));
+        let (tmp_dir, sock_path) = short_test_sock_dir_and_path("srv");
         fs::create_dir_all(&tmp_dir).unwrap();
-        let sock_path = tmp_dir.join("jero-kv-cache.sock");
 
         // Create a stale dummy file
         fs::write(&sock_path, b"stale data").unwrap();
@@ -868,9 +880,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[cfg_attr(miri, ignore)]
     async fn test_concurrent_client_connections() {
-        let tmp_dir = std::env::temp_dir().join(format!("jero_kv_con_{}", std::process::id()));
+        let (tmp_dir, sock_path) = short_test_sock_dir_and_path("con");
         fs::create_dir_all(&tmp_dir).unwrap();
-        let sock_path = tmp_dir.join("jero-kv-cache.sock");
 
         let config = ServerConfig {
             socket_path: sock_path.clone(),
@@ -951,9 +962,8 @@ mod tests {
     async fn test_server_shutdown_unblocks_connected_client_task() {
         use std::io::Read;
 
-        let tmp_dir = std::env::temp_dir().join(format!("jero_kv_unblock_{}", std::process::id()));
+        let (tmp_dir, sock_path) = short_test_sock_dir_and_path("unblk");
         fs::create_dir_all(&tmp_dir).unwrap();
-        let sock_path = tmp_dir.join("jero-kv-cache.sock");
 
         let config = ServerConfig {
             socket_path: sock_path.clone(),
@@ -1116,9 +1126,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[cfg_attr(miri, ignore)]
     async fn test_uds_allocate_arena_hydrates_real_model_geometry_and_kv_view() {
-        let tmp_dir = std::env::temp_dir().join(format!("jero_kv_geom_uds_{}", std::process::id()));
+        let (tmp_dir, sock_path) = short_test_sock_dir_and_path("geom");
         fs::create_dir_all(&tmp_dir).unwrap();
-        let sock_path = tmp_dir.join("jero-kv-cache.sock");
 
         let config = ServerConfig {
             socket_path: sock_path.clone(),

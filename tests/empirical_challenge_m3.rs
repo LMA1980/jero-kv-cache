@@ -654,8 +654,13 @@ fn test_challenge_daemon_sigterm_graceful_shutdown_with_connected_client() {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    let socket_path =
-        std::env::temp_dir().join(format!("jero_kv_probe_{}.sock", std::process::id()));
+    let pid = std::process::id();
+    let candidate = std::env::temp_dir().join(format!("jero_kv_probe_{pid}.sock"));
+    let socket_path = if candidate.as_os_str().len() < 100 {
+        candidate
+    } else {
+        std::path::PathBuf::from(format!("/tmp/jkvp_{pid}.sock"))
+    };
     if socket_path.exists() {
         let _ = std::fs::remove_file(&socket_path);
     }
